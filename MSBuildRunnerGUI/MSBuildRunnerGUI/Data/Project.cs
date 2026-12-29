@@ -1,15 +1,10 @@
 ﻿using System;
-using System.Collections.Generic;
 using System.ComponentModel;
 using System.IO;
 using System.Linq;
 using System.Runtime.CompilerServices;
-using System.Text;
-using System.Text.RegularExpressions;
 using System.Threading.Tasks;
-using System.Xml;
 using System.Xml.Linq;
-using System.Xml.XPath;
 using MSBuildRunnerGUI.Annotations;
 using MSBuildRunnerGUI.Contracts;
 
@@ -61,44 +56,40 @@ namespace MSBuildRunnerGUI.Data
 
         private void ScanProjectFile()
         {
-            if (_fileIO.Exists(FullPath) == false)
-            {
-                TotalDependencies = -1;
-                return;
-            }
-
             try
             {
-                var doc = XDocument.Parse(_fileIO.ReadFile(FullPath));
-
-                // Ignore namespaces to be independent from old and new project types
-                var projectReferences = doc.XPathSelectElements("//*[contains(local-name(),'ProjectReference')]");
-
-                foreach (var projectReference in projectReferences)
+                if (!_fileIO.Exists(FullPath))
                 {
-                    var includePath = projectReference.Attribute("Include");
-
-                    if (includePath == null)
-                    {
-                        continue;
-                    }
-
-                    // If more than one ".." exit, it is an external dependency
-                    var c = Regex.Matches(includePath.Value, "\\.\\.").Count;
-
-                    if (c < 2)
-                    {
-                        ++DependenciesOnThisLevel;
-                    }
-                    ++TotalDependencies;
+                    TotalDependencies = -1;
+                    return;
                 }
 
+                var doc = XDocument.Parse(_fileIO.ReadFile(FullPath));
+                var projectDirectory = Path.GetDirectoryName(Path.GetFullPath(FullPath));
+                // This level includes sibling projects. Keep the separator to distinguish Source from SourceExtra.
+                var levelDirectory = Path.GetFullPath(Path.Combine(projectDirectory, @"..\"));
+
+                var dependencies = doc.Descendants()
+                    .Where(element => element.Name.LocalName == "ProjectReference")
+                    .Select(element => (string)element.Attribute("Include"))
+                    .Where(path => !string.IsNullOrWhiteSpace(path))
+                    .Select(path => Path.GetFullPath(Path.Combine(projectDirectory, path)))
+                    .Distinct(StringComparer.OrdinalIgnoreCase)
+                    .ToList();
+
+                TotalDependencies = dependencies.Count;
+                DependenciesOnThisLevel = dependencies.Count(path =>
+                    path.StartsWith(levelDirectory, StringComparison.OrdinalIgnoreCase));
             }
-            catch (Exception e)
+            catch (Exception)
             {
                 TotalDependencies = -2;
             }
-           
+            finally
+            {
+                OnPropertyChanged(nameof(TotalDependencies));
+                OnPropertyChanged(nameof(DependenciesOnThisLevel));
+            }
         }
 
         public event PropertyChangedEventHandler PropertyChanged;
